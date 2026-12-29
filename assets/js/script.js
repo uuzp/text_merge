@@ -1,358 +1,295 @@
-document.addEventListener('DOMContentLoaded', () => {
-    const $id = (id) => document.getElementById(id);
-    const icons = {
-        delete: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M9 3h6l1 2h4v2H4V5h4l1-2Zm-1 6h2v8H8V9Zm6 0h2v8h-2V9Zm-3 0h2v8h-2V9Zm-3 12a2 2 0 0 1-2-2V8h12v11a2 2 0 0 1-2 2H8Z"/></svg>',
-    };
+(() => {
+    const fileInput = document.getElementById('fileInput');
+    const fileList = document.getElementById('fileList');
+    const rowTemplate = document.getElementById('fileRow').content.firstElementChild;
+    const clearButton = document.getElementById('clearAllButton');
+    const nameInput = document.getElementById('mergedFileName');
+    const mergeButton = document.getElementById('mergeButton');
+    const encodingButton = document.getElementById('encodingButton');
+    const encodingMenu = document.getElementById('encodingMenu');
+    let selectedEncoding = encodingMenu.querySelector('[aria-checked="true"]');
 
-    const fileInput = $id('fileInput');
-    const fileListUl = $id('fileList');
-    const mergedFileNameInput = $id('mergedFileName');
-    const encodingButton = $id('encodingButton');
-    const encodingMenu = $id('encodingMenu');
-    const mergeButton = $id('mergeButton');
-    const clearAllButton = $id('clearAllButton');
-    let currentEncoding = 'auto';
+    // Map 负责去重和查找；列表中的实际顺序就是合并顺序。
+    const files = new Map();
 
-    let selectedFiles = [];
+    fileInput.addEventListener('change', () => {
+        const rows = document.createDocumentFragment();
+        for (const file of fileInput.files) {
+            if (!/\.txt$/i.test(file.name)) continue;
+            const key = [file.name, file.size, file.lastModified].join('::');
+            if (files.has(key)) continue;
 
-    const vibrate = (ms = 50) => {
-        if (navigator.vibrate) navigator.vibrate(ms);
-    };
-
-    const isTxtFile = (file) => file && typeof file.name === 'string' && file.name.toLowerCase().endsWith('.txt');
-    const getFileKey = (file) => [file.name, file.size, file.lastModified].join('::');
-
-    function renderEncodingMenu() {
-        encodingMenu.querySelectorAll('.encoding-option').forEach((option) => {
-            const isActive = option.dataset.encoding === currentEncoding;
-            option.classList.toggle('is-active', isActive);
-            option.setAttribute('aria-checked', isActive ? 'true' : 'false');
-        });
-    }
-
-    function setEncodingMenuOpen(isOpen) {
-        encodingMenu.hidden = !isOpen;
-        encodingButton.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-        encodingButton.parentElement.classList.toggle('is-open', isOpen);
-    }
-
-    function deleteFileByIndex(index) {
-        if (!Number.isInteger(index) || index < 0 || index >= selectedFiles.length) return;
-        selectedFiles.splice(index, 1);
-        renderFileList();
-    }
-
-    function sanitizeFileName(name) {
-        const trimmed = (name ?? '').trim();
-        const fallback = 'mango';
-        const safe = (trimmed || fallback).replace(/[\\/:*?"<>|]+/g, '_');
-        return safe || fallback;
-    }
-
-    async function readFileBuffer(file) {
-        if (typeof file.arrayBuffer === 'function') return await file.arrayBuffer();
-        return await new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = (event) => resolve(event.target.result);
-            reader.onerror = (error) => reject(error);
-            reader.readAsArrayBuffer(file);
-        });
-    }
-
-    function decodeText(buffer, encoding) {
-        return new TextDecoder(encoding, { fatal: true }).decode(buffer);
-    }
-
-    async function readFileText(file, encodingMode) {
-        const buffer = await readFileBuffer(file);
-        const encodings = encodingMode === 'auto'
-            ? ['utf-8', 'gb18030', 'big5']
-            : [encodingMode];
-
-        if (typeof TextDecoder === 'function') {
-            let lastError = null;
-            for (const encoding of encodings) {
-                try {
-                    return decodeText(buffer, encoding);
-                } catch (error) {
-                    lastError = error;
-                }
-            }
-
-            throw lastError ?? new Error('Unsupported text encoding');
+            const row = rowTemplate.cloneNode(true);
+            row.dataset.key = key;
+            const name = row.querySelector('.file-name');
+            name.textContent = file.name;
+            name.title = file.name;
+            const button = row.querySelector('button');
+            button.title = `删除 ${file.name}`;
+            button.setAttribute('aria-label', button.title);
+            rows.append(row);
+            files.set(key, file);
         }
-
-        if (encodingMode !== 'auto' && encodingMode !== 'utf-8') {
-            throw new Error(`Current browser does not support ${encodingMode}`);
-        }
-
-        return await new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = (event) => resolve(event.target.result);
-            reader.onerror = (error) => reject(error);
-            reader.readAsText(file, 'utf-8');
-        });
-    }
-
-    function renderFileList() {
-        fileListUl.innerHTML = '';
-        selectedFiles.forEach((file, index) => {
-            const li = document.createElement('li');
-            li.draggable = true;
-            li.dataset.index = String(index);
-            li.setAttribute('role', 'listitem');
-
-            const fileInfoDiv = document.createElement('div');
-            fileInfoDiv.className = 'file-info';
-
-            const fileNameSpan = document.createElement('span');
-            fileNameSpan.textContent = file.name;
-            fileInfoDiv.appendChild(fileNameSpan);
-
-            const deleteButton = document.createElement('button');
-            deleteButton.type = 'button';
-            deleteButton.className = 'delete-file-button';
-            deleteButton.dataset.action = 'delete';
-            deleteButton.dataset.index = String(index);
-            deleteButton.setAttribute('aria-label', `删除 ${file.name}`);
-            deleteButton.title = `删除 ${file.name}`;
-            deleteButton.innerHTML = icons.delete;
-
-            li.appendChild(fileInfoDiv);
-            li.appendChild(deleteButton);
-            fileListUl.appendChild(li);
-        });
-    }
-
-    function reorderFiles(srcIndex, targetIndex) {
-        if (!Number.isInteger(srcIndex) || !Number.isInteger(targetIndex)) return;
-        if (srcIndex === targetIndex) return;
-        if (srcIndex < 0 || targetIndex < 0) return;
-        if (srcIndex >= selectedFiles.length || targetIndex >= selectedFiles.length) return;
-
-        const [moved] = selectedFiles.splice(srcIndex, 1);
-        selectedFiles.splice(targetIndex, 0, moved);
-        renderFileList();
-    }
-
-    // 文件选择：追加 + 去重（按文件名）
-    fileInput.addEventListener('change', (event) => {
-        const incoming = Array.from(event.target.files).filter(isTxtFile);
-        const existingKeys = new Set(selectedFiles.map(getFileKey));
-        for (const file of incoming) {
-            const fileKey = getFileKey(file);
-            if (!existingKeys.has(fileKey)) {
-                selectedFiles.push(file);
-                existingKeys.add(fileKey);
-            }
-        }
-
-        renderFileList();
-        event.target.value = '';
+        fileList.append(rows);
+        fileInput.value = '';
     });
 
-    // 删除按钮（事件委托，避免重复绑定）
-    fileListUl.addEventListener('click', (event) => {
-        const deleteButton = event.target.closest('[data-action="delete"]');
-        if (!deleteButton || !fileListUl.contains(deleteButton)) return;
-        deleteFileByIndex(Number(deleteButton.dataset.index));
-        vibrate();
+    fileList.addEventListener('click', (event) => {
+        const button = event.target.closest('.delete-file-button');
+        if (!button) return;
+        const row = button.closest('li');
+        const restoreFocus = button.matches(':focus-visible');
+        const next = row.nextElementSibling || row.previousElementSibling;
+        if (row === draggedRow || row === dropTarget) resetDrag();
+        files.delete(row.dataset.key);
+        row.remove();
+        if (restoreFocus) (next?.querySelector('button') || fileInput).focus();
+        navigator.vibrate?.(50);
     });
 
-    encodingButton.addEventListener('click', () => {
-        setEncodingMenuOpen(encodingMenu.hidden);
+    clearButton.addEventListener('click', () => {
+        resetDrag();
+        files.clear();
+        fileList.replaceChildren();
     });
+
+    function moveRow(row, target) {
+        if (!target || row === target) return;
+        // 向下移动时插在目标之后，向上时插在目标之前。
+        if (row.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING) {
+            target.after(row);
+        } else {
+            target.before(row);
+        }
+    }
+
+    fileList.addEventListener('keydown', (event) => {
+        if (!event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+        const row = event.target.closest('li');
+        if (!row) return;
+        event.preventDefault();
+        moveRow(row, event.key === 'ArrowUp' ? row.previousElementSibling : row.nextElementSibling);
+        event.target.focus();
+    });
+
+    let draggedRow = null;
+    let dropTarget = null;
+
+    function highlightTarget(row) {
+        if (dropTarget === row) return;
+        dropTarget?.classList.remove('dragover');
+        dropTarget = row;
+        dropTarget?.classList.add('dragover');
+    }
+
+    function resetDrag() {
+        highlightTarget(null);
+        draggedRow?.classList.remove('dragging');
+        draggedRow = null;
+    }
+
+    // 只接受本列表发起的拖动，不把外部拖入的文本当作文件下标。
+    fileList.addEventListener('dragstart', (event) => {
+        const row = event.target.closest('li');
+        if (!row || draggedRow) {
+            event.preventDefault();
+            return;
+        }
+        draggedRow = row;
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('application/x-text-merge-row', 'move');
+        row.classList.add('dragging');
+    });
+
+    fileList.addEventListener('dragover', (event) => {
+        if (!draggedRow) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        highlightTarget(event.target.closest('li'));
+    });
+
+    fileList.addEventListener('dragleave', (event) => {
+        if (!fileList.contains(event.relatedTarget)) highlightTarget(null);
+    });
+
+    fileList.addEventListener('drop', (event) => {
+        event.preventDefault();
+        if (draggedRow) moveRow(draggedRow, event.target.closest('li'));
+        resetDrag();
+    });
+
+    fileList.addEventListener('dragend', resetDrag);
+
+    // 触屏仅从把手开始排序，文件名区域保留原生滚动。
+    fileList.addEventListener('touchstart', (event) => {
+        if (event.touches.length !== 1) {
+            resetDrag();
+            return;
+        }
+        const handle = event.target.closest('.drag-handle');
+        if (!handle) return;
+        draggedRow = handle.closest('li');
+        draggedRow.classList.add('dragging');
+    }, { passive: true });
+
+    fileList.addEventListener('touchmove', (event) => {
+        if (!draggedRow) return;
+        const { clientX, clientY } = event.touches[0];
+        highlightTarget(document.elementFromPoint(clientX, clientY)?.closest('#fileList li'));
+    }, { passive: true });
+
+    fileList.addEventListener('touchend', () => {
+        if (draggedRow) moveRow(draggedRow, dropTarget);
+        resetDrag();
+    });
+    fileList.addEventListener('touchcancel', resetDrag);
+
+    function setMenuOpen(open) {
+        encodingMenu.hidden = !open;
+        encodingButton.setAttribute('aria-expanded', String(open));
+        if (!open) return;
+        const { top, bottom } = encodingButton.getBoundingClientRect();
+        const spaceBelow = window.innerHeight - bottom;
+        encodingMenu.classList.toggle('above', spaceBelow < encodingMenu.offsetHeight + 8 && top > spaceBelow);
+        selectedEncoding.focus();
+    }
+
+    encodingButton.addEventListener('click', () => setMenuOpen(encodingMenu.hidden));
 
     encodingMenu.addEventListener('click', (event) => {
-        const option = event.target.closest('.encoding-option');
-        if (!option || !encodingMenu.contains(option)) return;
-        currentEncoding = option.dataset.encoding;
-        renderEncodingMenu();
-        setEncodingMenuOpen(false);
-    });
-
-    document.addEventListener('click', (event) => {
-        if (encodingMenu.hidden) return;
-        if (event.target.closest('.encoding-panel')) return;
-        setEncodingMenuOpen(false);
-    });
-
-    document.addEventListener('keydown', (event) => {
-        if (event.key !== 'Escape' || encodingMenu.hidden) return;
-        setEncodingMenuOpen(false);
+        const option = event.target.closest('[data-encoding]');
+        if (!option) return;
+        selectedEncoding.setAttribute('aria-checked', 'false');
+        selectedEncoding = option;
+        option.setAttribute('aria-checked', 'true');
+        setMenuOpen(false);
         encodingButton.focus();
     });
 
-    // 桌面端拖拽排序（事件委托）
-    fileListUl.addEventListener('dragstart', (event) => {
-        const li = event.target.closest('li');
-        if (!li || !fileListUl.contains(li)) return;
-        const srcIndex = Number(li.dataset.index);
-        if (!Number.isInteger(srcIndex)) return;
-
-        event.dataTransfer.effectAllowed = 'move';
-        event.dataTransfer.setData('text/plain', String(srcIndex));
-        li.classList.add('dragging');
-    });
-
-    fileListUl.addEventListener('dragover', (event) => {
-        const li = event.target.closest('li');
-        if (!li || !fileListUl.contains(li)) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = 'move';
-        li.classList.add('dragover');
-    });
-
-    fileListUl.addEventListener('dragleave', (event) => {
-        const li = event.target.closest('li');
-        if (!li || !fileListUl.contains(li)) return;
-        li.classList.remove('dragover');
-    });
-
-    fileListUl.addEventListener('drop', (event) => {
-        const li = event.target.closest('li');
-        if (!li || !fileListUl.contains(li)) return;
-        event.preventDefault();
-
-        const srcIndex = Number(event.dataTransfer.getData('text/plain'));
-        const targetIndex = Number(li.dataset.index);
-
-        if (Number.isInteger(srcIndex) && Number.isInteger(targetIndex)) {
-            reorderFiles(srcIndex, targetIndex);
+    encodingMenu.addEventListener('keydown', (event) => {
+        const first = encodingMenu.firstElementChild;
+        const last = encodingMenu.lastElementChild;
+        switch (event.key) {
+            case 'ArrowUp': (event.target.previousElementSibling || last).focus(); break;
+            case 'ArrowDown': (event.target.nextElementSibling || first).focus(); break;
+            case 'Home': first.focus(); break;
+            case 'End': last.focus(); break;
+            case 'Escape': setMenuOpen(false); encodingButton.focus(); break;
+            default: return;
         }
-
-        li.classList.remove('dragover');
+        event.preventDefault();
     });
 
-    fileListUl.addEventListener('dragend', () => {
-        fileListUl.querySelectorAll('li').forEach((item) => {
-            item.classList.remove('dragging');
-            item.classList.remove('dragover');
+    function closeOutsideMenu(event) {
+        if (!encodingMenu.hidden && !event.target.closest('.encoding-panel')) setMenuOpen(false);
+    }
+    document.addEventListener('click', closeOutsideMenu);
+    document.addEventListener('focusin', closeOutsideMenu);
+
+    function readWithFileReader(file, asText) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(reader.error);
+            if (asText) reader.readAsText(file, 'utf-8');
+            else reader.readAsArrayBuffer(file);
         });
-    });
-
-    // 移动端：双击删除 + 拖动排序（事件委托）
-    const touchState = {
-        startX: 0,
-        startY: 0,
-        moving: false,
-        item: null,
-        startIndex: -1,
-        overIndex: -1,
-    };
-
-    function clearTouchHints() {
-        fileListUl.querySelectorAll('.touch-over').forEach((el) => el.classList.remove('touch-over'));
-        if (touchState.item) touchState.item.classList.remove('touch-dragging');
     }
 
-    fileListUl.addEventListener('touchstart', (event) => {
-        const li = event.target.closest('li');
-        if (!li || !fileListUl.contains(li)) return;
-
-        if (event.target.closest('[data-action="delete"]')) return;
-
-        const touch = event.touches[0];
-        touchState.startX = touch.clientX;
-        touchState.startY = touch.clientY;
-        touchState.moving = false;
-        touchState.item = li;
-        touchState.startIndex = Number(li.dataset.index);
-        touchState.overIndex = -1;
-    }, { passive: true });
-
-    fileListUl.addEventListener('touchmove', (event) => {
-        if (!touchState.item) return;
-
-        const touch = event.touches[0];
-        const dx = touch.clientX - touchState.startX;
-        const dy = touch.clientY - touchState.startY;
-
-        if (!touchState.moving && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) {
-            touchState.moving = true;
-            touchState.item.classList.add('touch-dragging');
+    async function readChapterContent(file, mode) {
+        if (typeof TextDecoder !== 'function') {
+            if (mode !== 'auto' && mode !== 'utf-8') throw new Error(`不支持 ${mode}`);
+            return readWithFileReader(file, true);
         }
 
-        if (!touchState.moving) return;
+        const buffer = await (file.arrayBuffer ? file.arrayBuffer() : readWithFileReader(file, false));
+        const encodings = mode === 'auto' ? ['utf-8', 'gb18030', 'big5'] : [mode];
+        let lastError;
+        for (const encoding of encodings) {
+            try {
+                const text = new TextDecoder(encoding, { fatal: true }).decode(buffer);
+                if (encoding !== 'utf-8') return text;
 
-        // 阻止页面滚动/默认行为（需要 passive:false）
-        event.preventDefault();
-
-        const el = document.elementFromPoint(touch.clientX, touch.clientY);
-        const overLi = el ? el.closest('#fileList li') : null;
-
-        clearTouchHints();
-        touchState.item.classList.add('touch-dragging');
-
-        if (overLi && overLi !== touchState.item && fileListUl.contains(overLi)) {
-            overLi.classList.add('touch-over');
-            touchState.overIndex = Number(overLi.dataset.index);
-        } else {
-            touchState.overIndex = -1;
-        }
-    }, { passive: false });
-
-    fileListUl.addEventListener('touchend', (event) => {
-        if (!touchState.item) return;
-
-        if (touchState.moving) {
-            event.preventDefault();
-            const srcIndex = touchState.startIndex;
-            const targetIndex = touchState.overIndex;
-            clearTouchHints();
-
-            if (Number.isInteger(srcIndex) && Number.isInteger(targetIndex) && targetIndex >= 0) {
-                reorderFiles(srcIndex, targetIndex);
+                // 校验通过的 UTF-8 可直接写入 Blob，跳过开头的 BOM，省去重新编码。
+                const bytes = new Uint8Array(buffer);
+                const hasBom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+                return hasBom ? bytes.subarray(3) : bytes;
+            } catch (error) {
+                lastError = error;
             }
         }
+        throw lastError;
+    }
 
-        touchState.item = null;
-        touchState.startIndex = -1;
-        touchState.overIndex = -1;
-        touchState.moving = false;
-    }, { passive: false });
+    class FileReadError extends Error {}
 
-    clearAllButton.addEventListener('click', () => {
-        selectedFiles = [];
-        renderFileList();
-    });
+    async function readChapter(file, number, mode) {
+        try {
+            const content = await readChapterContent(file, mode);
+            const title = file.name.replace(/\.txt$/i, '');
+            return [`第${number}章 ${title}\n`, content, '\n\n'];
+        } catch (error) {
+            throw new FileReadError(`无法读取「${file.name}」，请检查文件或切换文本编码后重试。`, { cause: error });
+        }
+    }
+
+    async function mergeFiles(queue, mode) {
+        // 小文件并行读取；按输入字节限制每批大小，超出上限的单个文件独立处理。
+        const maxFiles = 8;
+        const maxBytes = 8 * 1024 * 1024;
+        const chunks = [];
+        let index = 0;
+        while (index < queue.length) {
+            const batch = [];
+            let bytes = 0;
+            while (index < queue.length && batch.length < maxFiles) {
+                const file = queue[index];
+                if (batch.length && bytes + file.size > maxBytes) break;
+                batch.push(readChapter(file, index + 1, mode));
+                bytes += file.size;
+                index++;
+            }
+            // Promise.all 按传入顺序返回；每批转为 Blob 后即可释放解码字符串。
+            const chapters = await Promise.all(batch);
+            chunks.push(new Blob(chapters.flat()));
+        }
+        return new Blob(chunks, { type: 'text/plain;charset=utf-8' });
+    }
+
+    function download(blob, filename) {
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = filename;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        // 留出时间让浏览器接管下载，再释放对象 URL。
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    }
 
     mergeButton.addEventListener('click', async () => {
-        if (selectedFiles.length === 0) {
+        if (mergeButton.disabled) return;
+        if (!files.size) {
             alert('请先选择 TXT 文件！');
             return;
         }
 
-        const mergedFileName = sanitizeFileName(mergedFileNameInput.value);
-        const parts = [];
-
-        for (let i = 0; i < selectedFiles.length; i++) {
-            const file = selectedFiles[i];
-            try {
-                const content = await readFileText(file, currentEncoding);
-                const title = file.name.replace(/\.txt$/i, '');
-                parts.push(`第${i + 1}章 ${title}\n`);
-                parts.push(content);
-                parts.push('\n\n');
-            } catch (error) {
-                console.error(`Error reading file ${file.name}:`, error);
-                alert(`读取文件 ${file.name} 时出错，请检查控制台。`);
-                return;
-            }
+        // 在首次异步读取前固定本次任务，后续列表、编码和文件名修改只影响下次合并。
+        const queue = Array.from(fileList.children, row => files.get(row.dataset.key));
+        const mode = selectedEncoding.dataset.encoding;
+        const name = nameInput.value.trim().replace(/\.txt$/i, '').trim();
+        const filename = (name || 'mango').replace(/[\\/:*?"<>|]+/g, '_') + '.txt';
+        mergeButton.disabled = true;
+        mergeButton.setAttribute('aria-busy', 'true');
+        try {
+            const blob = await mergeFiles(queue, mode);
+            download(blob, filename);
+        } catch (error) {
+            console.error(error);
+            alert(error instanceof FileReadError ? error.message : '无法生成下载文件，请减少文件数量或大小后重试。');
+        } finally {
+            mergeButton.disabled = false;
+            mergeButton.removeAttribute('aria-busy');
         }
-
-        const blob = new Blob(parts, { type: 'text/plain;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${mergedFileName}.txt`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
     });
-
-    renderEncodingMenu();
-    setEncodingMenuOpen(false);
-    renderFileList();
-});
+})();
